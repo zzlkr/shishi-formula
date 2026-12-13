@@ -1,0 +1,37 @@
+# Compiler output, downloaded packages and the portable app's local profile
+.build/
+dist/
+bin/
+obj/
+tests/.smoke-*/
+拾式数据/
+*.WebView2/
+*.exe
+*.dll
+*.pdb
+*.onnx
+*.nupkg
+*.tgz
+*.wasm
+*.zip
+*.log
+
+# Local files
+.vscode/
+.idea/
+.vs/
+node_modules/
+.env
+.env.*
+*.local
+*.user
+*.suo
+*.tmp
+*.bak
+*.docx
+*.pdf
+*.pem
+*.key
+Thumbs.db
+Desktop.ini
+.DS_Store
