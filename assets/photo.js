@@ -85,6 +85,67 @@ function checkTrailingBar(tex,photo){
   }
   return body;
 }
+// The math model sometimes emits a control space as an entire spacer
+// row. Only remove that exact placeholder between two single-column rows.
+function removeSpacerRow(tex){
+  if(!/\\begin\s*\{array\}\s*\{\s*[clr]\s*\}/.test(tex)||
+     (tex.match(/\\begin\s*\{/g)||[]).length!==1)return tex;
+  return tex.replace(/\\\\(?:\s*\{\s*\\[ \t]*\}\s*\\\\)+/g,'\\\\');
+}
+
+function compactTex(source){
+ const texts=[];
+ const keep=value=>'\uE000'+(texts.push(value)-1)+'\uE001';
+ let tex=removeSpacerRow(source.trim()).replace(/(\\(?:text|mathrm|operatorname|mbox|textrm))\s*\{([^{}]*)\}/g,(_,cmd,body)=>{
+   const name=body.replace(/\s/g,'');
+   if(cmd==='\\operatorname'&&/^(?:sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp)$/.test(name))
+     return ' \\'+name+' ';
+   return keep(cmd+'{'+body.trimStart().replace(/([^\\\s])\s+$/,'$1')+'}');
+ });
+ // A control space is a command. Removing its space before } would
+ // turn a closing group into a literal right brace. Skip paired slashes.
+ tex=tex.replace(/\\\\|\\[ \t]+/g,s=>s==='\\\\'?s:keep('\\ '));
+ tex=tex.replace(/\s+/g,' ').replace(/([_^])\s*/g,'$1').replace(/ *([_^])/g,'$1')
+  .replace(/ *([{}()[\]]) */g,'$1').replace(/ *([/.,]) */g,'$1')
+  .replace(/\\(qquad|quad)\b\s*/g,'\\$1 ').replace(/\s*\\qquad\b/g,'\n\\qquad').replace(/\\underbrace/g,'\n\\underbrace')
+  .replace(/\\(begin|end)\{([^{}]+)\}/g,(_,tag,env)=>'\\'+tag+'{'+env.replace(/\s/g,'')+'}')
+  .replace(/([_^])\{([A-Za-z0-9])\}/g,'$1$2')
+  .replace(/\\cfrac(?=\{[^{}]+\}\{[^{}]+\})/g,'\\frac')
+  .replace(/[ \t]*([=+])[ \t]*/g,' $1 ').replace(/([A-Za-z0-9)}])-\s*/g,'$1 - ').replace(/[ \t]+$/gm,'')
+  .replace(/([A-Za-z0-9}])\\(neq|equiv|leq|geq|approx|quad|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp)\b/g,'$1 \\$2')
+  .replace(/(^|= )- +(?=[a-zA-Z\\])/g,'$1-')
+  .replace(/\uE000(\d+)\uE001/g,(_,i)=>texts[+i]).trim();
+ // The recognizer can pad a delimited matrix with an empty overset
+ // and scripts containing only TeX spaces. Keep every visible label.
+ const pad=tex.match(/^\\(?:over|under)set\{(?:\\ )+\}\{(.*?)\}(?:[_^]\{(?:\\ )+(?:[_^]\{(?:\\ )+\})?\})*$/s);
+ if(pad&&/^\\left.\s*\\begin\{matrix\}.*\\end\{matrix\}\s*\\right.$/s.test(pad[1]))return pad[1];
+ return tex;
+}
+
+function alignedEquations(lines,system=null){
+  if(lines.length<2)return null;
+  const parts=[];
+  for(const value of lines){
+    // Only align an equality at the outer level. Reject any ambiguous
+    // crop and let the full-image recognizer see all of the structure.
+    if(/\\\\|\\(?:begin|end|left|right)\b|[&%]/.test(value))return null;
+    let depth=0,eq=-1;
+    for(let i=0;i<value.length;i++){
+      if(value[i]==='\\'){i++;continue}
+      if(value[i]==='{')depth++;
+      if(value[i]==='}'&&--depth<0)return null;
+      if(value[i]==='='&&!depth&&eq<0)eq=i;
+    }
+    if(depth||eq<=0||!value.slice(eq+1).trim())return null;
+    if(system&&/\\(?:boxed|[lr]brace)\b|\\[{}]/.test(value))return null;
+    parts.push(system?.flush?'&'+value:value.slice(0,eq).trimEnd()+' &= '+value.slice(eq+1).trimStart());
+  }
+  const body='\\begin{aligned}\n'+parts.join(' \\\\\n')+'\n\\end{aligned}';
+  if(!system)return body;
+  const group=system.braced?'\\left\\{'+body+'\\right.':body;
+  return system.boxed?'\\boxed{'+group+'}':group;
+}
+
 function tensors(photo,mode='auto',pad=0.065) {
   const {src,w,h,l,r,t,b,cols}=photo,ht=b-t+1;
   let rects=[[l,r,t,b]];

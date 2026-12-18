@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id),alpha=$('input'),beta=$('output'),kind=$('inputType'),format=$('style'),native=window.chrome?.webview;
 const paths={
+ grid:'M3 4h18v16H3z M3 10h18M3 15h18M10 4v16',
  scan:'M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4M3 12h18',
  paste:'M9 5H6a2 2 0 0 0-2 2v13h16V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8m-8 4h6',
  folder:'M3 18V6c0-1 1-2 2-2h5l2 3h7c1 0 2 1 2 2v1H6L3 19h16l3-9',
@@ -65,7 +66,7 @@ button('dismiss',()=>$('dialog').close());
 $('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))$('dialog').close()});
 function snapshot(){
  if(!alpha.value.trim())return null;
- return {s:alpha.value,k:kind.value,example:docIsExample};
+ return {s:alpha.value,k:kind.value,example:docIsExample,grid:photo?.grid,marks:photo?.grid&&[...photo.grid.review]};
 }
 function remember(){
  let a=snapshot();if(!a)return;
@@ -90,26 +91,40 @@ function unpack(source){
 // Only unwrap our explicit text template. No Typst code is executed.
 const typFrame='#box(stroke: 0.6pt, inset: 4pt)[';
 function importTypst(s){
+ const tag=s.startsWith(typFrame)&&s.match(/\]#h\(2em\)(\(\d{1,5}(?:[.-]\d{1,5}){0,3}[a-zA-Z]?\))$/);
+ if(tag)s=s.slice(0,tag.index+1);
  const hasFrame=s.startsWith(typFrame)&&s.endsWith(']');
  const body=hasFrame?s.slice(typFrame.length,-1).trim():s;
  const value=typst2tex(unpack(body).replaceAll('\\/','∕')).replaceAll('∕','/');
- return hasFrame?'\\boxed{'+value+'}':value;
+ return hasFrame?'\\boxed{'+value+'}'+(tag?'\\qquad '+tag[1]:''):value;
 }
 function exportTypst(tex){
  let s=tex.trim().replace(/\\cfrac\b(?:\s*\[[lr]\])?/g,'\\frac').replace(/\\bm\b/g,'\\boldsymbol');
  const outer=s.match(/^\\boxed\s*\{/);
- let boxed=false;
+ let boxed=false,number='';
  if(outer){
   let depth=1;
   for(let i=outer[0].length;i<s.length;i++){
     if(s[i]==='\\'){i++;continue}
     if(s[i]==='{')depth++;
-    else if(s[i]==='}'&&--depth===0){boxed=i===s.length-1;break}
+    else if(s[i]==='}'&&--depth===0){
+      const tag=s.slice(i+1).match(/^\s*\\qquad\s*(\(\d{1,5}(?:[.-]\d{1,5}){0,3}[a-zA-Z]?\))$/);
+      if(tag){number='#h(2em)'+tag[1];s=s.slice(0,i+1)}
+      boxed=i===s.length-1;break
+    }
   }
   if(boxed)s=s.slice(outer[0].length,-1);
  }
+ // Typst's cases has its own extensible left brace. Keep nested arrays
+ // with the general converter, and drop empty leading alignment columns.
+ const system=s.match(/^\\left\s*\\\{\s*\\begin\{aligned\}([\s\S]*?)\\end\{aligned\}\s*\\right\s*\.$/);
+ if(system&&!/\\(?:begin|end)\b/.test(system[1])){
+   const rows=system[1].split('\\\\');
+   const body=rows.every(row=>/^\s*&/.test(row))?rows.map(row=>row.replace(/^\s*&/,'')).join('\\\\'):system[1];
+   s='\\begin{cases}'+body+'\\end{cases}';
+ }
  const code='$ '+tex2typst(s).trim()+' $';
- return boxed?typFrame+code+']':code;
+ return boxed?typFrame+code+']'+number:code;
 }
 function convert(raw,mode){
  const s=raw.trim();
@@ -148,7 +163,7 @@ function toResult(m,key,style){
  case 'mml':return m.mml;
  case 'word':return style==='omml'?WordExport.omml(m.mml):WordExport.linear(m.mml);
  case 'asc':return MoreFormats.ascii(m.mml);
- case 'text':return MoreFormats.text(m.mml);
+ case 'text':return photo?.transcript?.tex===t?photo.transcript.plain:TableExport.read(t)?.tsv??MoreFormats.text(m.mml);
  case 'typ':return exportTypst(t);
  }
 }
@@ -165,6 +180,7 @@ function output(){
  const word=current==='word', isXML=word&&selected.word==='omml';
  const tips={tex:'可粘贴到 LaTeX 编辑器',word:isXML?'复制 XML，或保存可编辑文档':'在 Word 中按 Alt + = 后粘贴',md:'适用于支持数学公式的编辑器',mml:'标准展示型数学标记',text:'适合聊天与笔记，复杂排版已简化',asc:'近似表示，请核对复杂结构',typ:'适用于 Typst 数学模式'};
  $('hint').textContent=tips[current];$('hint').title=tips[current];
+ if(!$('copyTable').hidden)$('hint').textContent='表格中的公式保留为文字';
  $('saveLabel').textContent=word?'保存 .docx':'保存 .'+extensions[current];
  $('copyLabel').textContent='复制'+(isXML?' OMML':word?'线性公式':current==='text'?'文本':' '+names[current]);
  let ok=!!model&&!job;beta.value='';beta.classList.remove('bad');
@@ -177,9 +193,17 @@ function output(){
 function fit(){
  if(!model||job)return;
  const v=model.svg.viewBox.baseVal,w=Math.max(1,v.width),h=Math.max(1,v.height);
- const scale=Math.min(.033,Math.max(.007,($('stage').clientWidth-78)/w),Math.max(.007,($('stage').clientHeight-(!$('origin').hidden?18:innerHeight<=650?28:55))/h))*zoom;
+ // Keep Chinese labels legible in tall tables. The preview scrolls vertically.
+ const minHeightScale=/<mtext>/.test(model.mml)&&h>5500 ? .018 : .007;
+ const pad=!$('origin').hidden||$('canvas').classList.contains('system')?18:innerHeight<=650?28:55;
+ const scale=Math.min(.033,Math.max(.007,($('stage').clientWidth-78)/w),Math.max(minHeightScale,($('stage').clientHeight-pad)/h))*zoom;
  model.svg.setAttribute('width',Math.max(1,w*scale));model.svg.setAttribute('height',Math.max(1,h*scale));
  $('scale').textContent=Math.round(zoom*100)+'%';
+}
+function currentTable(){
+ if(job||!photo?.grid)return null;
+ const table=TableExport.read(model?.tex??unpack(alpha.value));
+ return table&&table.align.length===photo.grid.columns&&table.raw.length===photo.grid.rows?table:null;
 }
 function render(){
  clearTimeout(updateTimer);updateTimer=null;model=null;
@@ -189,7 +213,7 @@ function render(){
  $('busy').hidden=!job;$('render').replaceChildren();$('render').hidden=true;$('error').hidden=true;
  $('badge').textContent='';$('undo').disabled=!undo.length;$('clear').disabled=!raw&&!photo;
  $('insert').disabled=!!job||!['auto','tex','md'].includes(kind.value);
- $('counthint').textContent=docIsExample?'示例可直接编辑':photo?'请对照原图检查下标':'';
+ $('counthint').textContent=docIsExample?'示例可直接编辑':photo?.hasText?'请核对文字和下标':photo?'请对照原图检查下标':'';
  const adjusted=!!photo?.unfiltered&&!job&&raw===photo.unfiltered.corrected;
  $('counthint').hidden=adjusted;
  $('restoreOCR').hidden=!adjusted;
@@ -199,14 +223,36 @@ function render(){
      model=convert(raw,kind.value);
      $('render').appendChild(model.svg);$('render').hidden=false;
      if(kind.value==='auto')$('badge').textContent=names[model.mode];
-     fit();
    }catch(e){
      $('error').hidden=false;const m=String(e.message||e);
      const missing=m.match(/Undefined control sequence\s+(\\[A-Za-z]+|\\.)/);
      $('error').textContent=missing?'预览无法识别命令 '+missing[1]+'。请核对拼写，或换用拾式支持的命令。':
         (/[\u3400-\u9fff]/.test(m)?'':'请检查输入格式、命令和括号。 ')+m.slice(0,230);
+     // Old screenshots may have been copied as broken LaTeX by 1.0.5.
+     // Offer an explicit, validated fix without rewriting typed input.
+     if(['auto','tex','md'].includes(kind.value)){
+       const fixed=removeSpacerRow(raw);
+       if(fixed!==raw)try{
+         convert(fixed,kind.value);
+         const button=optButton('移除异常空行',()=>{
+           if(!job&&alpha.value===raw)fill(fixed,kind.value,false,true);
+         });
+         button.className='small border';
+         $('error').replaceChildren('两行公式之间有一行不完整的 LaTeX。',button);
+       }catch{}
+     }
    }
  }
+ const table=currentTable();
+ $('canvas').classList.toggle('system',!!model&&!!photo&&/\\left\s*\\\{/.test(model.tex)&&
+   model.mml.includes('<mtable')&&model.svg.viewBox.baseVal.width<3.4*model.svg.viewBox.baseVal.height);
+ $('checkGrid').hidden=!table;
+ $('copyTable').hidden=!model||!TableExport.read(model.tex);
+ if(table){
+   const g=photo.grid;
+   $('counthint').textContent=g.rows+' 行 × '+g.columns+' 列'+(g.small?' · 建议放大原文重截':g.review.size?' · '+g.review.size+' 格待核对':'');
+ }
+ fit();
  output();
 }
 function edit(evt){
@@ -223,63 +269,194 @@ button('use',()=>{const k=current==='word'&&selected.word==='omml'?'omml':curren
 button('minus',()=>{zoom=Math.max(.4,zoom-.2);fit()});button('plus',()=>{zoom=Math.min(4,zoom+.2);fit()});button('scale',()=>{zoom=1;fit()});
 button('examples',()=>popup($('examples'),Object.entries(examples).map(([k,v])=>[k,()=>fill(v,'auto',true),alpha.value===v])));
 button('clear',()=>{fill('');alpha.focus()});
-button('undo',()=>{const a=undo.pop();if(a)fill(a.s,a.k,a.example,false,false)});
+button('undo',()=>{
+ let a=undo.pop();
+ if(a?.s===alpha.value&&a.k===kind.value&&undo.length)a=undo.pop();
+ if(!a)return;
+ const keep=!!a.grid&&a.grid===photo?.grid;
+ if(keep)a.grid.review=new Set(a.marks);
+ fill(a.s,a.k,a.example,keep,false);
+});
 button('insert',()=>popup($('insert'),Object.entries({
  '分数　a / b':'\\frac{#}{b}','平方根　√x':'\\sqrt{#}','上下标　xᵢ²':'x_{#}^{2}','积分　∫':'\\int_{a}^{b} #\\,dx','求和　∑':'\\sum_{i=1}^{n} #','下大括号　⏟':'\\underbrace{#}_{说明}','矩阵　2 × 2':'\\begin{bmatrix} # & b \\\\ c & d \\end{bmatrix}'
 }).map(([name,pattern])=>[name,()=>{
  const a=alpha.selectionStart,b=alpha.selectionEnd,p=alpha.value.slice(a,b)||'x';remember();
  alpha.setRangeText(pattern.replace('#',()=>p),a,b,'end');alpha.focus();const i=a+pattern.indexOf('#');alpha.setSelectionRange(i,i+p.length);edit();
 }])));
-function compactTex(source){
- const texts=[];
- let tex=source.trim().replace(/(\\(?:text|mathrm|operatorname|mbox|textrm))\s*\{([^{}]*)\}/g,(_,cmd,body)=>{
-   texts.push(cmd+'{'+body.trim()+'}');return '\uE000'+(texts.length-1)+'\uE001';
- });
- tex=tex.replace(/\s+/g,' ').replace(/([_^])\s*/g,'$1').replace(/ *([_^])/g,'$1')
-  .replace(/ *([{}()[\]]) */g,'$1').replace(/ *([/.,]) */g,'$1')
-  .replace(/\\(qquad|quad)\b\s*/g,'\\$1 ').replace(/\s*\\qquad\b/g,'\n\\qquad').replace(/\\underbrace/g,'\n\\underbrace')
-  .replace(/\\(begin|end)\{([^{}]+)\}/g,(_,tag,env)=>'\\'+tag+'{'+env.replace(/\s/g,'')+'}')
-  .replace(/([_^])\{([A-Za-z0-9])\}/g,'$1$2')
-  .replace(/\\cfrac(?=\{[^{}]+\}\{[^{}]+\})/g,'\\frac')
-  .replace(/[ \t]*([=+])[ \t]*/g,' $1 ').replace(/([A-Za-z0-9)}])-\s*/g,'$1 - ').replace(/[ \t]+$/gm,'')
-  .replace(/([A-Za-z0-9}])\\(neq|equiv|leq|geq|approx|quad)\b/g,'$1 \\$2')
-  .replace(/\uE000(\d+)\uE001/g,(_,i)=>texts[+i]).trim();
- return tex;
+function forgetPhoto(){
+ photo=null;$('origin').hidden=true;$('original').removeAttribute('src');$('compare').hidden=true;$('compare').textContent='对照原图';
+ $('ocrMode').value='smart';
+ if(beforeText&&current==='text')showFormat(beforeText);
+ beforeText=null;
 }
-function forgetPhoto(){photo=null;$('origin').hidden=true;$('original').removeAttribute('src');$('compare').hidden=true;$('compare').textContent='对照原图'}
 function showPhoto(yes){$('origin').hidden=!yes;$('compare').textContent=yes?'收起原图':'对照原图';requestAnimationFrame(fit)}
 function stopJob(kill=true){
  if(kill&&worker){worker.terminate();worker=null}
- clearTimeout(timeout);job=null;alpha.readOnly=false;$('retry').disabled=false;$('inputType').disabled=false;$('busy').hidden=true;
+ if(job?.abort)job.abort();
+ clearTimeout(timeout);job=null;alpha.readOnly=false;$('retry').disabled=false;kind.disabled=false;$('busy').hidden=true;
 }
-function failJob(text){stopJob();render();toast(text)}
-function runOcr(mode,raw=false){
+function failJob(text,persistent=false){
+ if(photo?.lastProfile)$('ocrMode').value=photo.lastProfile;
+ stopJob();render();
+ if(persistent&&photo&&!alpha.value){
+   $('empty').hidden=true;$('error').hidden=false;$('error').textContent=text;
+   $('retry').hidden=false;
+ }else toast(text);
+}
+function askWorker(task,type,inputs){
+ return new Promise((resolve,reject)=>{
+   if(!worker)worker=new Worker('ocr.js');
+   task.abort=()=>reject(Error('已取消'));
+   worker.onerror=()=>reject(Error('识别组件未能启动。请重启程序。'));
+   worker.onmessage=({data:d})=>{
+    if(job!==task)return;
+    if('step' in d){$('progress').textContent='正在识别公式'+(d.total>1?' '+d.part+' / '+d.total:'')+'…';return}
+    task.abort=null;
+    if(d.error)reject(Object.assign(Error(d.error),{code:d.code}));
+    else resolve(d.lines||d.result);
+   };
+   worker.postMessage({kind:type,inputs,partial:!!task.grid},inputs.map(v=>v.buffer));
+ });
+}
+let beforeText=null;
+async function readBraceFormula(task,source,layout,labels,number){
+ // Decoding the entire box with several lines of small Chinese glyphs
+ // can cause a repetition loop. Match the braces without those glyphs.
+ const parts=[[layout.math,.065],[layout.math,.125]];
+ if(!layout.tag&&labels.length<=2)parts.unshift([source,.125]);
+ for(const [part,pad] of parts){
+   if(job!==task)throw Error('已取消');
+   try{
+     const [item]=await askWorker(task,'math',tensors(part,'one',pad));
+     let body=compactTex(item.tex);
+     if(part===layout.math){
+       // Extra glue is common where the labels used to be.
+       body=body.replace(/(?:\\ |~)+/g,' ').replace(/[ \t]+/g,' ').replace(/ *\n/g,'\n').trim();
+     }
+     let fixed=MixedOCR.labelBraces(body,labels,part===layout.math);
+     if(!fixed)continue;
+     if(part===layout.math&&layout.boxed)fixed='\\boxed{'+fixed+'}';
+     if(number)fixed+='\\qquad '+number;
+     convert(fixed,'tex');
+     return fixed;
+   }catch(e){if(job!==task)throw e}
+ }
+ return null;
+}
+async function runOcr(mode,raw=false){
  if(!photo||!ready)return;
  if(job)stopJob();
- job={mode};const thisJob=job;
- alpha.readOnly=true;kind.disabled=true;$('retry').disabled=true;$('progress').textContent=worker?'正在识别公式…':'正在加载本地识别模型…';render();
- timeout=setTimeout(()=>failJob('识别超时，请缩小范围后重试。'),75000);
+ const task=job={mode},profile=$('ocrMode').value,source=photo;
+ alpha.readOnly=true;kind.disabled=true;$('retry').disabled=true;
+ $('progress').textContent=profile==='math'?'正在识别公式…':'正在识别文字…';
+ render();
+ timeout=setTimeout(()=>{if(job===task)failJob('识别超时，请缩小范围后重试。')},90000);
  try{
-   const inputs=tensors(photo,mode);
-   if(!worker)worker=new Worker('ocr.js');
-   worker.onerror=e=>{if(job===thisJob)failJob('识别组件未能启动。请重启程序。')};
-   worker.onmessage=({data:d})=>{
-    if(job!==thisJob)return;
-    if('step' in d){$('progress').textContent='正在识别公式'+(d.total>1?' '+d.part+' / '+d.total:'')+'…';return}
-    if(d.error){failJob('识别未完成。'+d.error.slice(0,130));return}
-    const original=d.result.map(v=>compactTex(v.tex)).join('\n\\qquad ');
-    const tex=raw?original:checkTrailingBar(original,photo);
-    photo.unfiltered=(!raw&&(photo.frame||tex!==original))?{original,mode,corrected:tex}:null;
-    if(!tex){failJob('未识别到公式，请尝试更清晰的图片。');return}
-    stopJob(false);
-    fill(tex,'tex',false,true);
-    $('retry').textContent=mode==='one'?'分段识别':'整图识别';
-    $('retry').title=mode==='one'?'按空白分段识别，适合并排的多个算式':'使用整张公式图识别';
-    if(!model)toast('已提取源码，部分内容需要手动修正。');
-   };
-   worker.postMessage({inputs},inputs.map(v=>v.buffer));
- }catch(err){failJob(err.message)}
+   let plan=null,regions=null,notice='',aligned=null,annotated=null;
+   if(profile!=='math'){
+     regions=MixedOCR.prepare(source,profile);
+     if(profile==='table'&&!regions.table)throw Error('未找到对齐的行列，请截取至少两行、两列并保留列间空白。');
+     let lines;
+     try{
+       const views=regions.views.concat(regions.captionViews||[]);
+       lines=await askWorker(task,'text',views.map(v=>v.input));
+     }catch(err){
+       if(job!==task)return;
+       if(profile!=='smart')throw err;
+       worker?.terminate();worker=null;
+       notice='文字模型未能运行，已使用纯公式识别。';
+     }
+     if(job!==task)return;
+     if(lines){
+       const layout=regions.annotation,notes=lines.splice(regions.views.length);
+       const number=layout?.tag?MixedOCR.equationNumber(notes.pop()):null;
+       const labels=MixedOCR.readCaptions(layout?.labels,notes);
+       if(labels){
+         $('progress').textContent='正在识别公式和括号下的中文…';
+         annotated=await readBraceFormula(task,source,layout,labels,number);
+         if(job!==task)return;
+         if(!annotated)notice='未能匹配下括号，请对照原图核对说明文字。';
+         else if(layout.tag&&!number)notice='右侧内容未确认为公式编号，请对照原图补充。';
+       }
+       if(!annotated)plan=MixedOCR.plan(regions,lines,profile);
+     }
+     if(!plan&&profile==='text')throw Error('没有找到清晰的文字，请裁去边框或缩小范围。');
+     if(!plan&&!annotated&&!notice&&profile==='mixed')notice='没有检测到明确的中文，已按公式识别。';
+   }
+   task.grid=plan?.grid;
+   if(!plan&&!annotated&&mode!=='whole'&&!raw){
+     regions??=MixedOCR.layout(source);
+     if(regions.equations||regions.system){
+       $('progress').textContent='正在逐行识别公式…';
+       try{
+         const boxes=regions.system?.boxes||regions.boxes;
+         const result=await askWorker(task,'math',boxes.map(box=>tensors(box,'one')[0]));
+         if(job!==task)return;
+         const value=alignedEquations(result.map(entry=>compactTex(entry.tex)),regions.system);
+         if(value){convert(value,'tex');aligned=value}
+       }catch{
+         if(job!==task)return;
+         // A split may be ambiguous. Retry with the entire original image.
+       }
+     }
+   }
+   const segments=(aligned||annotated)?[]:(plan?plan.maths:[source]).map(part=>tensors(part,mode));
+   const inputs=segments.flat();
+   let tokens=[];
+   if(inputs.length){
+     $('progress').textContent=plan?'正在识别混排中的公式…':'正在识别公式…';
+     let result;
+     try{result=await askWorker(task,'math',inputs)}
+     catch(e){
+       if(job!==task)return;
+       if(e.code!=='repeat'||plan||inputs.length!==1)throw e;
+       // Change the sampling margin once, without weakening the decoder's
+       // repetition limit or keeping a partial expression.
+       $('progress').textContent='正在调整公式边距重试…';
+       result=await askWorker(task,'math',tensors(source,'one',.125));
+     }
+     if(job!==task)return;
+     let pos=0;
+     tokens=segments.map((group,i)=>group.map(()=>{
+       const entry=result[pos++],value=compactTex(entry.tex);
+       if(!task.grid)return value;
+       // Don't let a failed crop swallow the remaining cells or inject
+       // extra array separators into the result.
+       const slot=task.grid.mathSlots[i];
+       if(value&&!entry.failed)try{
+         const parsed=TableExport.read('\\begin{array}{cc}'+value+' & z\\end{array}');
+         if(parsed?.raw.length===1&&parsed.raw[0][1]==='z'){
+           convert(value,'tex');
+           return value;
+         }
+       }catch{}
+       task.grid.review.add(slot);
+       return '';
+     }).join('\n\\qquad '));
+   }
+   const original=aligned||annotated||(plan?plan.join(tokens):tokens[0]);
+   const tex=raw||plan?original:checkTrailingBar(original,source);
+   if(!tex)throw Error('未识别到内容，请尝试更清晰的图片。');
+   source.unfiltered=(!raw&&(source.frame||tex!==original))?{original,mode,corrected:tex}:null;
+   source.lastProfile=profile;
+   source.grid=task.grid;
+   source.hasText=!!(plan||annotated);
+   source.transcript=plan?.plain?{tex,plain:plan.plain}:null;
+   stopJob(false);
+   if(profile==='text'&&current!=='text'){beforeText=current;showFormat('text')}
+   if(profile!=='text'&&beforeText){if(current==='text')showFormat(beforeText);beforeText=null}
+   fill(tex,'tex',false,true);
+   $('stage').scrollTo(0,0);
+   const split=!!aligned||mode==='auto';
+   $('retry').hidden=!!annotated;
+   $('retry').textContent=split?'整图识别':'分段识别';
+   $('retry').title=split?'使用整张公式图识别':'按较大空白分行或分段识别';
+   if(!model)toast('已提取源码，部分内容需要手动修正。');
+   else if(task.grid?.small)toast('原图中的字太小，请放大文档后重新截图，或点击「校对表格」逐格核对。');
+   else if(notice)toast(notice);
+ }catch(err){if(job===task)failJob('识别未完成。'+String(err.message||err).slice(0,130),true)}
 }
+$('ocrMode').onchange=()=>runOcr('one');
 async function picture(url){
  try{
   const i=new Image();i.src=url;await i.decode();
@@ -289,10 +466,10 @@ async function picture(url){
   cropped.width=p.r-p.l+1+2*gap;cropped.height=p.b-p.t+1+2*gap;
   const ctx=cropped.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,cropped.width,cropped.height);
   ctx.drawImage(i,gap-p.l,gap-p.t,p.w,p.h);
-  $('compare').hidden=false;$('original').src=cropped.toDataURL();showPhoto(true);runOcr('one');
+  $('compare').hidden=false;$('retry').hidden=false;$('original').src=cropped.toDataURL();showPhoto(true);runOcr('one');
  }catch(e){toast(e.name==='EncodingError'?'请使用清晰的 PNG、JPG、BMP 或 WebP 图片。':e.message)}
 }
-button('retry',()=>runOcr($('retry').textContent==='分段识别'?'auto':'one'));
+button('retry',()=>runOcr($('retry').textContent==='分段识别'?'auto':'whole'));
 button('restoreOCR',()=>{
  const prior=photo?.unfiltered;
  if(!prior||job||alpha.value!==prior.corrected)return;
@@ -303,7 +480,7 @@ button('restoreOCR',()=>{
  }
 });
 button('closePic',()=>showPhoto(false));button('compare',()=>showPhoto($('origin').hidden));
-button('cancel',()=>{stopJob();render();toast('已取消，可重新识别或恢复上一步')});
+button('cancel',()=>failJob('已取消，可重新识别或恢复上一步'));
 button('capture',()=>{if(native)send('capture');else $('picker').click()});
 button('open',()=>$('picker').click());button('empty',()=>$('picker').click());
 function importWord(bytes){
@@ -383,6 +560,7 @@ function svgImage(m){
  const w=Math.max(1,Math.ceil((vb.width+pad*2)*scale)),h=Math.max(1,Math.ceil((vb.height+pad*2)*scale));
  svg.setAttribute('viewBox',[vb.x-pad,vb.y-pad,vb.width+pad*2,vb.height+pad*2].join(' '));svg.setAttribute('width',w);svg.setAttribute('height',h);svg.removeAttribute('style');svg.removeAttribute('aria-hidden');svg.setAttribute('color','#111820');
  for(const el of svg.querySelectorAll('script,foreignObject,a,style,image'))el.remove();
+ for(const part of svg.querySelectorAll('svg'))part.setAttribute('overflow','hidden');
  return {w,h,src:new XMLSerializer().serializeToString(svg)};
 }
 async function pngImage(info){
@@ -428,10 +606,13 @@ button('hist',()=>{
 button('help',()=>{
  const root=dialog('使用拾式');
  root.innerHTML='<h3>截取与粘贴</h3><p>点击「截取公式」或按 Ctrl + Alt + F，拖动框选一个公式，Esc 取消。按 Ctrl + V 可粘贴截图或文本，Ctrl + O 可打开图片、.docx 或公式文本。一次建议只截一个清晰算式，避免页码、图表和正文。</p>'+
+ '<h3>中文与公式混排</h3><p>智能识别会先找出中文，再单独识别公式。原图左侧可以切换识别模式，同一张图会立即重试。中文漏识时选「公式+中文」，纯数学符号被读成汉字时选「纯公式」。只取汉字、英文或数字时选「纯文字」。尽量截取一行，给文字和公式之间留出空白。</p>'+
+ '<h3>多行等式和中文注释</h3><p>多行等式请留出行距。截图时保留方程组左侧的完整大括号和外框。程序会尝试逐行识别，可点「整图识别」重试。识别下大括号的中文注释时，选择「智能识别」或「公式+中文」，截全括号和文字。请对照原图核对每条注释的位置。</p>'+
+ '<h3>识别和复制表格</h3><p>请截取行列对齐的表格，保留列间空白。智能识别漏列时切换到「表格识别」。在「校对表格」中对照原图检查黄色单元格，尤其留意正负号和下标。点击「复制表格」可粘贴到飞书文档或电子表格。公式保留为线性文字，如 N_{G1}。没有识别出的公式会留空并标黄。</p>'+
  '<h3>选择输入格式</h3><p>自动识别适合 LaTeX、带 $ 的 Markdown 和数学 XML。AsciiMath、Typst、Word 线性公式请在输入栏手动选择。复制结果可按 Ctrl + Shift + C。</p>'+
  '<h3>在 Word 中继续编辑</h3><p>切到 Word 后点击「保存 .docx」，即可获得可编辑的数学公式。也可以按 Alt + = 新建 Word 公式，选 UnicodeMath 输入后粘贴线性公式并转换为专业格式。OMML 用于处理 Office XML 源码。</p>'+
  '<h3>检查识别结果</h3><p>对照原图检查上下标、符号、字母 o 和数字 0。过长的公式可分段截图。纯文本、AsciiMath 与 Word 线性格式可能简化矩阵、重音和注释。程序支持常用数学命令，不编译整篇论文或自定义宏。</p>'+
- '<h3>离线与本次记录</h3><p>识别模型随程序提供，无需联网。工作记录仅保存在当前窗口。程序同级的「拾式数据」用于窗口组件和 WebView2 缓存。退出后可连同程序一起删除。</p>';
+ '<h3>离线与本次记录</h3><p>识别模型随程序提供，无需联网。工作记录仅保存在当前窗口。窗口组件和缓存保存在 %LOCALAPPDATA%\\拾式。关闭所有拾式窗口后可清理该目录，下次启动时会自动重建。</p>';
  root.append(optButton('查看开源组件与许可',async()=>{const data=await(await fetch('licenses.txt')).text();const pre=document.createElement('pre');pre.textContent=data;dialog('开源许可').append(pre)}));
 });
 document.addEventListener('keydown',e=>{

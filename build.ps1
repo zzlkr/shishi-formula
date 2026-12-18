@@ -3,7 +3,7 @@
 .SYNOPSIS
 Build the portable Windows x64 executable in dist.
 .DESCRIPTION
-The first build downloads eight SHA-256-pinned files into .build/cache.
+The first build downloads nine SHA-256-pinned files into .build/cache.
 Copy that directory to another checkout to build without network access.
 .EXAMPLE
 pwsh -NoProfile -File ./build.ps1 -Offline
@@ -87,6 +87,12 @@ try {
     Get-PinnedFile 'tokenizer.json' "$base/tokenizer.json" '4ffbeb2143e6a38324bb6111b7a8109530d38a076a8439aa5777535f0a32758a'
     Get-PinnedFile 'decoder_model_merged.onnx' "$cached/decoder_model_merged.onnx" 'bdaca28c930e12a3d1149cac5327047fc3e63f32ea62c3cd88f578b74199662f'
 
+    # PaddleOCR PP-OCRv4, converted to ONNX by RapidOCR. Use the exact
+    # character order bundled with the recognition weights for CTC decoding.
+    Get-PinnedFile 'ch_rec.onnx' "$hf/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx" '48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b'
+    & $node './scripts/make-ch-keys.cjs' '.build/cache/ch_rec.onnx' '.build/cache/ch_keys.txt'
+    if ($LASTEXITCODE -ne 0) { throw 'Chinese OCR dictionary extraction failed.' }
+
     Expand-PinnedFiles 'webview2-1.0.3405.78.nupkg' 'webview' @(
         'lib/net462/Microsoft.Web.WebView2.Core.dll'
         'lib/net462/Microsoft.Web.WebView2.WinForms.dll'
@@ -135,8 +141,10 @@ try {
         'licenses.txt' = '.build\generated\licenses.txt'
         'encoder_model.onnx' = '.build\cache\encoder_model.onnx'
         'decoder_model_merged.onnx' = '.build\cache\decoder_model_merged.onnx'
+        'ch_rec.onnx' = '.build\cache\ch_rec.onnx'
+        'ch_keys.txt' = '.build\cache\ch_keys.txt'
     }
-    foreach ($name in 'app.css','app.js','config.js','import.js','index.html','linear.js','more.js','ocr.js','photo.js','word.js') {
+    foreach ($name in 'app.css','app.js','chinese.js','config.js','import.js','index.html','linear.js','mixed.js','table-export.js','table-ui.js','more.js','ocr.js','photo.js','word.js') {
         $resources[$name] = "assets\$name"
     }
     foreach ($name in ($resources.Keys | Sort-Object)) {

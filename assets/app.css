@@ -44,15 +44,30 @@ h2{font-size:15px;font-weight:600;letter-spacing:.35px;margin:0;white-space:nowr
 .split{height:16px;width:1px;background:var(--line);margin:0 5px}
 #stage{flex:1;display:flex;overflow:auto;min-height:0;position:relative}
 #render{margin:auto;padding:12px 34px 35px;line-height:0;color:#122e3a}
-#render svg{display:block;overflow:visible}
-.canvas:has(#origin:not([hidden])) #render{padding:7px 30px}
+/* MathJax clips the stretched bars of braces in nested SVG viewports.
+   Only the outer formula may overflow its viewBox. */
+#render>svg{display:block;overflow:visible}
+#render svg svg{overflow:hidden}
+.canvas:has(#origin:not([hidden])) #render,.canvas.system #render{padding:7px 30px}
 #empty,#busy,#error{margin:auto;padding:14px 15px 30px;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mute);text-align:center}
 #empty{flex-direction:column;gap:6px;cursor:pointer}
 #empty i svg{width:34px;height:34px;color:#559689}
 #empty span{font-size:13px}
 #error{color:#973c29;max-width:680px;overflow-wrap:anywhere;user-select:text}
-#origin{display:flex;align-items:center;justify-content:center;gap:9px;position:relative;background:#fff;border-top:1px solid var(--line);height:35%;padding:5px 12px}
-#origin img{max-height:100%;max-width:calc(100% - 154px);object-fit:contain;flex:1}
+#origin{display:grid;grid-template-columns:114px minmax(0,1fr) 114px;grid-template-rows:minmax(0,1fr);align-items:center;column-gap:9px;background:#fff;border-top:1px solid var(--line);height:35%;padding:5px 12px}
+#origin img{min-width:0;min-height:0;width:100%;height:100%;object-fit:contain}
+#origin .pick{justify-self:start;color:var(--green)}
+#origin .flex{justify-self:end;gap:8px}
+/* Give a tall system and its reference the full height of the preview. */
+@media(min-width:810px) and (min-height:600px){
+ .canvas.system:has(#origin:not([hidden])){display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .canvas.system .canvasbar{grid-column:1/-1}
+ .canvas.system #origin{height:auto;margin-top:5px;border:0;border-left:1px solid var(--line);grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1fr) auto;row-gap:6px}
+ .canvas.system #original{grid-column:1/-1;grid-row:1}
+}
+#ocrMode{background:var(--foam);color:var(--green);font-weight:500;height:30px;padding-left:10px;padding-right:26px;border-radius:6px}
+#ocrMode:hover:enabled{background:#cfede4}
+#ocrMode:disabled{opacity:.55;cursor:default}
 #busy{color:var(--green)}
 .spin{border:2px solid #cde3de;border-top-color:var(--green);border-radius:50%;width:20px;height:20px;animation:spin .85s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -96,6 +111,37 @@ dialog::backdrop{background:#152f4252}
 #content button{font-size:13px;color:var(--green)}
 #content button.entry{height:auto;display:block;border-top:1px solid var(--line);padding:12px 9px;text-align:left;width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;border-radius:0;font-family:var(--mono)}
 #content pre{font:12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#checkGrid,#copyTable{background:var(--foam);color:var(--green);height:27px}
+main:has(#checkGrid:not([hidden])) #origin{height:25%;min-height:48px}
+@media(min-width:726px) and (min-height:690px){
+ main:has(#checkGrid:not([hidden])){grid-template-rows:minmax(235px,1fr) minmax(245px,1fr)}
+}
+#checkGrid:hover,#copyTable:hover{background:#cdece2}
+.panelhead:has(#checkGrid:not([hidden])) #badge{display:none}
+.panelhead:has(#checkGrid:not([hidden])) .pick{flex-shrink:2}
+dialog:has(.gridCheck){width:min(940px,94vw)}
+#content:has(.gridCheck){max-height:none;padding:16px 22px 20px;overflow:hidden}
+.gridCheck{display:flex;flex-direction:column;gap:15px;max-height:calc(92dvh - 105px)}
+.gridInfo,.gridFoot{display:flex;gap:12px;align-items:center;font-size:13px}
+.gridInfo strong{color:var(--ink);font-size:14px}
+.cellPhoto{background:var(--base);width:min(27vw,258px);height:80px;display:grid;place-items:center;border-radius:8px;flex:none}
+.cellPhoto canvas{max-width:94%;max-height:65px;object-fit:contain}
+.gridScroll{overflow:auto;min-height:0;border:1px solid var(--line);border-radius:8px}
+.gridScroll table{border-spacing:0;width:100%;table-layout:fixed;min-width:var(--grid-width)}
+.gridScroll td{padding:0}
+.gridScroll tr+tr td{border-top:1px solid var(--line)}
+.gridScroll td+td{border-left:1px solid var(--line)}
+.gridScroll input{display:block;width:100%;font:15px var(--mono);color:var(--ink);border:0;background:#fff;padding:10px 12px;line-height:22px;outline-offset:-2px;user-select:text}
+.gridScroll tr:first-child input{background:var(--base);font-weight:600}
+.gridScroll td.uncertain input,#content #nextCheck{background:#fff3d8;color:#855415}
+.gridScroll td.modified input{background:var(--foam);color:var(--green)}
+.gridScroll input:focus{outline:2px solid #008678}
+.gridFoot .invalid{color:#973c29}
+#content #applyGrid{color:white}
+@media(max-width:1050px){
+ #copyTable:not([hidden])+#hint{display:none}
+ .panelhead:has(#checkGrid:not([hidden])) .pick{max-width:112px}
+}
 #toast{position:fixed;bottom:27px;left:50%;transform:translateX(-50%);padding:11px 20px;background:#173c40;color:white;box-shadow:0 6px 22px #14394322;font-size:13.5px;border-radius:9px;z-index:10;pointer-events:none;max-width:80vw}
 @media(max-width:1050px){
  header{gap:18px;padding:0 18px}.brand span{display:none}
@@ -115,5 +161,9 @@ dialog::backdrop{background:#152f4252}
  .local,.brand strong,.long,#viewactions .split,#copyImg{display:none}
  header{padding:0 8px;gap:7px}.editor{grid-template-columns:1fr;grid-template-rows:minmax(210px,1fr) minmax(250px,1.15fr)}.left{border-right:0;border-bottom:1px solid var(--line)}
  body{min-height:790px}main{grid-template-rows:210px 1fr;padding:8px}.actions button{padding:0 6px}.brand svg{width:30px}.canvasbar{padding-left:10px;padding-right:8px}
+}
+@media(max-width:510px){
+ #origin{height:45%;grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1fr) 32px;row-gap:3px;padding:4px 8px}
+ #origin img{grid-row:1;grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

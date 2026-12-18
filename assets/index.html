@@ -10,7 +10,7 @@
 <script src="config.js"></script>
 <script src="mathjax.js" id="MathJax-script"></script>
 <script src="fflate.js"></script><script src="typst.js"></script>
-<script src="import.js"></script><script src="linear.js"></script><script src="word.js"></script><script src="more.js"></script><script src="photo.js"></script>
+<script src="import.js"></script><script src="linear.js"></script><script src="word.js"></script><script src="more.js"></script><script src="photo.js"></script><script src="mixed.js"></script><script src="table-export.js"></script>
 </head>
 <body>
 <header>
@@ -34,17 +34,27 @@
       <div id="busy" hidden><span class="spin"></span><strong id="progress">正在识别</strong><button class="small border" id="cancel">取消</button></div>
       <div id="error" hidden></div>
     </div>
-    <div id="origin" hidden><img id="original" alt="原始公式截图"><button id="retry" title="按较大空白分段重试" class="small border">分段识别</button><button id="closePic" class="square" title="收起原图" aria-label="收起原图"><i data-i="close"></i></button></div>
+    <div id="origin" hidden>
+      <div class="pick"><select id="ocrMode" aria-label="图片识别模式" title="切换模式后重新识别原图">
+        <option value="smart" selected>智能识别</option>
+        <option value="table">表格识别</option>
+        <option value="math">纯公式</option>
+        <option value="mixed">公式+中文</option>
+        <option value="text">纯文字</option>
+      </select><i data-i="down"></i></div>
+      <img id="original" alt="原始截图">
+      <div class="flex"><button id="retry" title="按较大空白分段重试" class="small border">分段识别</button><button id="closePic" class="square" title="收起原图" aria-label="收起原图"><i data-i="close"></i></button></div>
+    </div>
   </section>
   <section class="editor">
     <div class="panel left">
-      <div class="panelhead"><h2>输入</h2><div class="pick"><select title="选择输入格式" aria-label="输入格式" id="inputType"><option value="auto">自动识别</option><option value="tex">LaTeX</option><option value="md">Markdown</option><option value="mml">MathML</option><option value="omml">Word OMML</option><option value="word">Word 线性（常用）</option><option value="asc">AsciiMath</option><option value="typ">Typst</option></select><i data-i="down"></i></div><span id="badge"></span><div class="grow"></div><button id="undo" title="恢复上一步" class="square" aria-label="恢复上一步"><i data-i="undo"></i></button><button id="clear" title="清空输入" class="square" aria-label="清空输入"><i data-i="trash"></i></button></div>
+      <div class="panelhead"><h2>输入</h2><div class="pick"><select title="选择输入格式" aria-label="输入格式" id="inputType"><option value="auto">自动识别</option><option value="tex">LaTeX</option><option value="md">Markdown</option><option value="mml">MathML</option><option value="omml">Word OMML</option><option value="word">Word 线性（常用）</option><option value="asc">AsciiMath</option><option value="typ">Typst</option></select><i data-i="down"></i></div><span id="badge"></span><button id="checkGrid" hidden class="small" title="逐格对照原图，修改文字或公式"><i data-i="grid"></i>校对表格</button><div class="grow"></div><button id="undo" title="恢复上一步" class="square" aria-label="恢复上一步"><i data-i="undo"></i></button><button id="clear" title="清空输入" class="square" aria-label="清空输入"><i data-i="trash"></i></button></div>
       <textarea id="input" aria-label="公式源文本" placeholder="输入公式，或粘贴图片、LaTeX、MathML 等内容…" autocorrect="off" autocomplete="off" spellcheck="false" maxlength="60000"></textarea>
       <div class="panelfoot"><button class="small" id="insert"><i data-i="math"></i>插入结构<i data-i="down"></i></button><span id="counthint">可直接编辑</span><button id="restoreOCR" class="small" hidden title="回到未经自动过滤的识别结果"><i data-i="undo"></i>保留边缘重试</button><div class="grow"></div><span id="count"></span></div>
     </div>
     <div class="panel right">
       <div class="panelhead"><h2>输出</h2><div id="tabs"><button data-out="tex">LaTeX</button><button data-out="word">Word</button><button data-out="md">Markdown</button><button data-out="mml">MathML</button><button id="more">更多<i data-i="down"></i></button></div></div>
-      <div id="optline"><span id="hint"></span><div class="grow"></div><div class="pick" id="stylePick"><select id="style" aria-label="输出样式"></select><i data-i="down"></i></div></div>
+      <div id="optline"><button id="copyTable" class="small" hidden title="复制到飞书文档或电子表格，公式保留为可编辑的线性文字"><i data-i="copy"></i>复制表格</button><span id="hint"></span><div class="grow"></div><div class="pick" id="stylePick"><select id="style" aria-label="输出样式"></select><i data-i="down"></i></div></div>
       <textarea id="output" aria-label="转换后的内容" readonly placeholder="转换结果会显示在这里" spellcheck="false"></textarea>
       <div class="panelfoot">
         <button class="small" id="use" title="将转换结果放回左侧输入框"><i data-i="back"></i>用作输入</button><div class="grow"></div>
@@ -58,5 +68,17 @@
 <div id="drop" hidden><i data-i="folder"></i>松开以导入图片或公式文件</div>
 <dialog id="dialog"><div class="dialoghead"><h2 id="dialogtitle"></h2><div class="grow"></div><button class="square" id="dismiss" aria-label="关闭"><i data-i="close"></i></button></div><div id="content"></div></dialog>
 <div id="toast" hidden role="status"></div>
+<template id="gridTemplate">
+  <div class="gridCheck">
+    <div class="gridInfo">
+      <div class="cellPhoto"><canvas aria-label="原图中的当前单元格"></canvas><span hidden>空白格</span></div>
+      <div><strong id="cellPosition"></strong><div>中文可直接修改，公式用 LaTeX。按 Tab 切换下一格。</div></div>
+      <div class="grow"></div><button id="nextCheck" class="small" hidden></button>
+    </div>
+    <div class="gridScroll"><table aria-label="校对表格"><tbody></tbody></table></div>
+    <div class="gridFoot"><span role="status" id="gridMsg"></span><div class="grow"></div><button id="discardGrid" class="border">取消</button><button id="applyGrid" class="primary">应用修改</button></div>
+  </div>
+</template>
 <script src="app.js"></script>
+<script src="table-ui.js"></script>
 </body></html>

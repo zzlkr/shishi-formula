@@ -4,12 +4,17 @@ param([string]$Exe = (Join-Path $PSScriptRoot '../dist/Shishi.exe'))
 
 $ErrorActionPreference = 'Stop'
 $assembly = [Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Exe).Path)
+$dataDir = $assembly.GetType('Program').GetProperty('DataDirectory').GetValue($null)
+$expectedDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) '拾式'
+if ($dataDir -ne $expectedDir) { throw "Unexpected runtime data directory: $dataDir" }
+Write-Host 'OK - runtime data uses the current Windows user profile'
 $native = 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'
 $site = @(
     'app.css', 'app.js', 'config.js', 'import.js', 'index.html', 'linear.js', 'more.js', 'ocr.js', 'photo.js', 'word.js'
     'mathjax.js', 'asciimath.js', 'boldsymbol.js', 'fflate.js', 'typst.js', 'licenses.txt'
     'ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'
     'encoder_model.onnx', 'decoder_model_merged.onnx', 'vocab.json'
+    'mixed.js','table-export.js','table-ui.js', 'chinese.js', 'ch_rec.onnx', 'ch_keys.txt'
 )
 $expected = $native + ($site | ForEach-Object { "site.$_" })
 $diff = Compare-Object -CaseSensitive $expected $assembly.GetManifestResourceNames()

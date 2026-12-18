@@ -3,7 +3,7 @@ const path=require('node:path');
 const out=path.resolve(process.argv[2] || '.build/generated');
 fs.mkdirSync(out,{recursive:true});
 const licenseFiles=[
-  'Pix2Text.txt', 'Pix2Text-Cache.txt', 'ONNXRuntime.txt', 'MathJax.txt',
+  'Pix2Text.txt', 'Pix2Text-Cache.txt', 'PaddleOCR.txt', 'ONNXRuntime.txt', 'MathJax.txt',
   'tex2typst.txt', 'fflate.txt', 'WebView2.txt', 'WebView2-NOTICE.txt',
   'ONNXRuntime-ThirdPartyNotices.txt'
 ];
@@ -13,6 +13,13 @@ fs.writeFileSync(path.join(out,'licenses.txt'),[
 '',
 '感谢 BreezeDeus 训练并发布 Pix2Text MFR 1.5，也感谢 Strange Lab 提供带缓存的 ONNX 解码器。',
 'Shishi uses the Pix2Text MFR 1.5 encoder and tokenizer from BreezeDeus and the cached ONNX decoder exported by Strange Lab. Both model distributions use the MIT License.',
+'',
+'感谢 PaddleOCR 提供中文 PP-OCRv4 识别模型，感谢 RapidOCR 提供 ONNX 转换和内嵌字符表。',
+'Chinese PP-OCRv4 recognition model © Baidu and the applicable PaddleOCR rights holders. ONNX conversion by the RapidOCR authors. Apache License 2.0 (PaddleOCR.txt).',
+'The ONNX model is unchanged. Its character metadata is also embedded separately for decoding.',
+'https://github.com/PaddlePaddle/PaddleOCR',
+'https://huggingface.co/SWHL/RapidOCR/blob/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx',
+'https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md',
 '',
 'MathJax 3.2.2   https://github.com/mathjax/MathJax',
 'BreezeDeus · Pix2Text MFR 1.5   https://huggingface.co/breezedeus/pix2text-mfr-1.5',

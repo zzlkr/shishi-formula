@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.Windows.Forms;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -12,10 +13,18 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("拾式 · 离线公式转换器")]
 [assembly:AssemblyDescription("截图识别和常用公式格式转换")]
 [assembly:AssemblyProduct("拾式")]
-[assembly:AssemblyFileVersion("1.0.3.0")]
-[assembly:AssemblyVersion("1.0.3.0")]
+[assembly:AssemblyFileVersion("1.0.9.0")]
+[assembly:AssemblyVersion("1.0.9.0")]
 static class Program {
-    public static string Dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "拾式数据");
+    public static string DataDirectory {
+        get {
+            string root=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            // An empty special folder would make Path.Combine relative to the launch directory.
+            if(String.IsNullOrWhiteSpace(root)||!Path.IsPathRooted(root))
+                throw new IOException("无法定位当前用户的本地应用数据目录。");
+            return Path.Combine(root,"拾式");
+        }
+    }
     static readonly Assembly Ass=Assembly.GetExecutingAssembly();
     public static Stream Resource(string name){return Ass.GetManifestResourceStream(name);}
     static byte[] Read(string name) {
@@ -34,21 +43,28 @@ static class Program {
                 if (n!="Microsoft.Web.WebView2.Core" && n!="Microsoft.Web.WebView2.WinForms") return null;
                 return Assembly.Load(Read(n+".dll"));
             };
-            Directory.CreateDirectory(Dir);
-            string native=Path.Combine(Dir,"WebView2Loader.dll");
+            string dir=DataDirectory;
+            Directory.CreateDirectory(dir);
+            string native=Path.Combine(dir,"WebView2Loader.dll");
             byte[] dll=Read("WebView2Loader.dll");
             if (!File.Exists(native)){
-                string tmp=Path.Combine(Dir,Guid.NewGuid().ToString("N")+".tmp");
-                File.WriteAllBytes(tmp,dll);
-                File.Move(tmp,native);
+                string tmp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+                try{
+                    File.WriteAllBytes(tmp,dll);
+                    try{File.Move(tmp,native);}
+                    catch(IOException){
+                        // Another copy may have initialized the shared loader first.
+                        if(!File.Exists(native))throw;
+                    }
+                }finally{if(File.Exists(tmp))File.Delete(tmp);}
             }
             using(var f=new FileStream(native,FileMode.Open,FileAccess.Read,FileShare.Read)){
                 using(var sha=System.Security.Cryptography.SHA256.Create()){
                     if(!String.Equals(Convert.ToBase64String(sha.ComputeHash(f)),Convert.ToBase64String(sha.ComputeHash(dll))))
-                       throw new IOException("本地窗口组件校验失败。请将程序移至新的空文件夹后重试。");
+                       throw new IOException("窗口组件校验失败。请关闭所有拾式窗口，移走以下文件后重试。\n"+native);
                 }
                 if(LoadLibraryEx(native,IntPtr.Zero,0x800)==IntPtr.Zero)
-                    throw new IOException("无法载入窗口组件，请在可写的本地文件夹内启动。");
+                    throw new IOException("无法载入窗口组件。\n"+native);
             }
             Run();
         }catch(Exception e){Error(e);}
@@ -56,7 +72,7 @@ static class Program {
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static void Run(){ Application.Run(new MainWindow()); }
     public static void Error(Exception ex){
-        MessageBox.Show("启动时遇到问题，请确认目录可写，并已具备 Microsoft Edge WebView2 运行时。\n\n"+ex.Message,"拾式",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        MessageBox.Show("启动时遇到问题，请确认 %LOCALAPPDATA%\\拾式 可写，并已具备 Microsoft Edge WebView2 运行时。\n\n"+ex.Message,"拾式",MessageBoxButtons.OK,MessageBoxIcon.Warning);
     }
 }
 class MainWindow:Form{
@@ -71,7 +87,7 @@ class MainWindow:Form{
     readonly WebView2 web = new WebView2();
     bool captureBusy,hot=false;
     public MainWindow(){
-        Text="拾式  ·  离线公式转换器  1.0.3";
+        Text="拾式  ·  离线公式转换器  1.0.9";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.FromArgb(248,251,251);
@@ -86,7 +102,7 @@ class MainWindow:Form{
     }
     async Task Init(){
         var opts=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-component-update --disable-sync --no-first-run");
-        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.Dir,"WebView"),opts);
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Program.DataDirectory,"WebView"),opts);
         await web.EnsureCoreWebView2Async(env);
         CoreWebView2 core=web.CoreWebView2;
         core.Settings.AreDevToolsEnabled=false;
@@ -210,6 +226,33 @@ class MainWindow:Form{
             Send("image","data:image/png;base64,"+Convert.ToBase64String(ms.ToArray()));
         }
     }
+    static DataObject TableData(string payload){
+        // Only the first separator is structural. A formula may contain |.
+        int split=payload.IndexOf('|');
+        if(split<1||split==payload.Length-1||payload.Length>4*1024*1024||payload.IndexOf('\0')>=0)
+            throw new InvalidDataException("表格为空、过大或格式有误。");
+        var utf8=new UTF8Encoding(false,true);
+        string fragment=utf8.GetString(Convert.FromBase64String(payload.Substring(0,split)));
+        if(!fragment.StartsWith("<table",StringComparison.Ordinal)||!fragment.EndsWith("</table>",StringComparison.Ordinal)||fragment.IndexOf('\0')>=0)
+            throw new InvalidDataException("表格格式有误。");
+
+        // CF_HTML offsets are UTF-8 byte counts from the start of the header.
+        const string header="Version:1.0\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
+        const string before="<html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->";
+        const string after="<!--EndFragment--></body></html>";
+        var culture=System.Globalization.CultureInfo.InvariantCulture;
+        int start=utf8.GetByteCount(string.Format(culture,header,0,0,0,0));
+        int first=start+utf8.GetByteCount(before);
+        int last=first+utf8.GetByteCount(fragment);
+        int end=last+utf8.GetByteCount(after);
+        var data=new DataObject();
+        // Framework WinForms can transcode HTML strings to the active ANSI
+        // code page. Pass the actual bytes so non-ASCII offsets stay valid.
+        string html=string.Format(culture,header,start,end,first,last)+before+fragment+after;
+        data.SetData(DataFormats.Html,false,new MemoryStream(utf8.GetBytes(html+"\0"),false));
+        data.SetData(DataFormats.UnicodeText,false,payload.Substring(split+1));
+        return data;
+    }
     void ProcessMessage(string data){
         var pieces=data.Split(new char[]{'|'},2);if(pieces.Length!=2)return;
         string v=pieces[1];
@@ -223,6 +266,9 @@ class MainWindow:Form{
             case "copy":
                 if(v.Length<1)return;
                 Clipboard.SetText(v,TextDataFormat.UnicodeText);Send("ok","已复制到剪贴板");break;
+            case "table":
+                Clipboard.SetDataObject(TableData(v),true);
+                Send("ok","已复制表格，公式以文本保留");break;
             case "png":
                 using(var ms=new MemoryStream(Convert.FromBase64String(v)))
                 using(var im=Image.FromStream(ms))

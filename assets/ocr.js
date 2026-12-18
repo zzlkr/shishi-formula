@@ -58,7 +58,7 @@ async function recognize(input,part,total){
       for(let n=2;n<=Math.min(30,k/6);n++){
         let rep=true;
         for(let i=0;i<5*n;i++){if(ids[k+1-i]!==ids[k+1-i-n]){rep=false;break;}}
-        if(rep)throw Error('出现大量重复内容，请缩小截图范围后重试。');
+        if(rep)throw Object.assign(Error('公式模型反复读到同一段，请尝试分段识别或重新框选公式。'),{code:'repeat'});
       }
     }
     if(k===399)throw Error('公式过长，请分段截图。');
@@ -69,9 +69,22 @@ async function recognize(input,part,total){
 }
 onmessage=async ev=>{
   try{
+    if(ev.data.kind==='text'){
+      if(typeof recognizeText==='undefined')importScripts('./chinese.js');
+      const lines=[];
+      for(const x of ev.data.inputs)lines.push(await recognizeText(x));
+      postMessage({lines});
+      return;
+    }
     await load();
     const list=ev.data.inputs, result=[];
-    for(let i=0;i<list.length;i++)result.push(await recognize(list[i],i+1,list.length));
+    for(let i=0;i<list.length;i++){
+      try{result.push(await recognize(list[i],i+1,list.length))}
+      catch(e){
+        if(!ev.data.partial)throw e;
+        result.push({tex:'',failed:true});
+      }
+    }
     postMessage({result});
-  }catch(e){postMessage({error:String(e.message||e)})}
+  }catch(e){postMessage({error:String(e.message||e),code:e.code})}
 };

@@ -104,7 +104,8 @@
       return item(run(left)+inner.xml+run(right),left+inner.linear+right,'fence');
     if (!left && !right) return inner;
     const pr=tag('dPr',prop('begChr',left)+prop('endChr',right)+prop('grow','1'));
-    const u=left && right ? left+inner.linear+right : '├'+left+inner.linear+'┤'+right;
+    // Separate a missing right delimiter from an enclosing group's ')'.
+    const u=left && right ? left+inner.linear+right : '├'+left+inner.linear+'┤'+(right||' ');
     return item(tag('d',pr+tag('e',inner.xml)),u,'fence');
   }
   function join(parts) {

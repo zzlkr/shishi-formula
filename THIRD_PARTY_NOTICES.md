@@ -15,6 +15,14 @@ Special thanks to [Strange Lab](https://huggingface.co/strangelab) for exporting
 | BreezeDeus · Pix2Text MFR 1.5 | [MIT](licenses/Pix2Text.txt) |
 | Strange Lab · Pix2Text MFR 1.5 ONNX Cache | [MIT](licenses/Pix2Text-Cache.txt) |
 
+## 离线文字识别 / Offline text recognition
+
+感谢 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 提供中文 PP-OCRv4 文字识别模型，感谢 [RapidOCR](https://github.com/RapidAI/RapidOCR) 提供 [ONNX 模型和内嵌字符表](https://huggingface.co/SWHL/RapidOCR/blob/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx)。模型权重的版权归百度及相关 PaddleOCR 权利人所有。拾式原样内嵌该模型，将模型元数据里的字符表单独提取一份用于解码。
+
+Thanks to [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) for the Chinese PP-OCRv4 recognizer and to the [RapidOCR authors](https://github.com/RapidAI/RapidOCR) for the ONNX conversion and character metadata. Copyright in the upstream model weights belongs to Baidu and the applicable PaddleOCR rights holders. Shishi bundles the unmodified ONNX model and extracts a copy of the embedded character list for decoding.
+
+[Apache License 2.0](licenses/PaddleOCR.txt) · [模型来源与许可 / Model provenance and license](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md)
+
 ## 软件组件 / Software components
 
 | 组件 / Component | 用途 / Purpose | 许可与声明 / License and notices |
